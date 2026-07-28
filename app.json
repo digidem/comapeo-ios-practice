@@ -20,6 +20,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f9ba9126-aadb-4ded-817d-6cdb5067fbd4"
+      }
+    },
+    "owner": "digidem"
   }
 }
