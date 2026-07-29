@@ -65,6 +65,32 @@ not a runtime one.
 > Gotcha: run introspection with an explicit `cd` into this repo. From the wrong directory
 > it silently reports comapeo-mobile's config, which looks plausible and is wrong.
 
+## Local iOS builds need Xcode 26.4 — EAS builds don't
+
+**Expo SDK 56 requires Xcode 26.4.** Building locally on Xcode 16.4 fails with one useful
+line buried in ~7,500 lines of log:
+
+    package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.1.0
+
+(Xcode 16.4 ships Swift 6.1; SDK 56 needs 6.2.) Everything else in that output — 105 targets,
+`ExpoModulesJSI` script failure, `IDELogStore` warnings — is noise. When `xcodebuild` exits
+65, grep the log for `error:` rather than reading it:
+
+    grep -nE "error:" .expo/xcodebuild.log | grep -v IDELogStore
+
+**EAS cloud builds are unaffected** — their images already run Xcode 26.4. This is the real
+tradeoff for CoMapeo:
+
+- EAS builds insulate the team from local toolchain drift; anyone can build regardless of
+  their Xcode version.
+- Local builds are free (no EAS build minutes) but require **every developer on Xcode 26.4+**.
+  Unlike Android, where NDK/Gradle versions are pinned in-repo, Xcode is a machine-level
+  install that can't be pinned per project.
+
+`eas build --local` additionally needs **fastlane** on PATH (`spawn fastlane ENOENT` if
+missing). comapeo-mobile has a `Gemfile` pinning CocoaPods but no fastlane, and
+`expo prebuild` doesn't generate one — so iOS local builds need that added.
+
 ## Permission hooks hold per-call state
 
 `useCameraPermissions()` (expo-camera) and friends keep their own `useState` **per call
