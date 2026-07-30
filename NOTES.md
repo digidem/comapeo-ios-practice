@@ -77,8 +77,9 @@ Apple roles are not all the same:
 | ----------------------------------------- | -------------------- |
 | Register test devices                     | Developer is enough  |
 | List devices via `eas device:list`        | Developer is enough  |
+| Rename devices **in the Expo dashboard**  | Developer is enough  |
+| View or rename devices on Apple's website | Admin                |
 | **Create a signing certificate**          | **Admin**            |
-| **View or rename devices on the website** | **Admin**            |
 | Create the app in App Store Connect       | App Manager or Admin |
 | Submit to TestFlight or the store         | App Manager or Admin |
 | Create an API key for CI                  | Admin                |
@@ -103,13 +104,16 @@ build. It logs into Apple and shows a menu for distribution certificates, provis
 profiles, and the **App Store Connect API key** used by CI. Good way to test what your role
 can actually do before spending money on a build that fails.
 
-I have a plain **Developer** role and it was enough to register a device. So the everyday
-build-and-test work does not need a role upgrade. The upgrade is only needed for the App
-Store Connect side.
+**There is an old expired certificate on the account.** Expo's credentials page shows an
+Apple Distribution Certificate for DTWO LTD that **expired in September 2021**. Apple limits how many distribution certificates an account can hold
+(usually 2–3), so this stale one is worth revoking before creating new ones.
 
-**Erik has App Manager**, which covers creating the app record and submitting to TestFlight
-— so he is not blocked on role for the main work. (App Manager is still below Admin, so a
-few things like managing the devices list may need Gregor.)
+The same page shows **no Apple Push Keys and no App Store Connect API keys** yet, so the CI
+key genuinely has to be created from scratch.
+
+**App Manager**, covers creating the app record and submitting to TestFlight.
+App Manager is still below Admin, so signing certificates and device management may still
+need Admin — worth testing with `eas credentials` rather than assuming.
 
 Check your own role in App Store Connect under **Users and Access**.
 
@@ -479,12 +483,18 @@ The catch: it only installs on iPhones that were **registered before the build w
 
 ### Registering a device
 
-Run this and it prints a link and a QR code:
+Two ways, both work with a plain Developer role.
+
+**From the Expo website** (easier for handing to other people): open the project on
+expo.dev → **Credentials** → **Apple Devices** → **Register Apple device**. Pick the DTWO LTD
+team and it shows a QR code you can send to whoever is testing.
+
+**From the terminal:**
 
     eas device:create
 
-The person opens that link **on the iPhone itself**, installs a small profile, and the phone
-is registered. When it works the phone says:
+Either way, the person opens the link or scans the QR code **on the iPhone itself**, installs
+a small profile, and the phone is registered. When it works the phone says:
 
 > Your device is ready to run internal distribution builds
 
@@ -519,39 +529,36 @@ What to look at:
 identifies one physical phone and cannot be changed. Keep them in the Apple portal, where
 they already are.
 
-### Managing devices needs an Admin
+### Manage devices in Expo, not on Apple's website
 
-Registering a device works with a plain Developer role, and so does `eas device:list`. But
-the device list **on Apple's website** does not. Opening
+Apple's own device page is Admin-only. Opening
 developer.apple.com/account/resources/devices/list as a Developer gives:
 
 > This request is forbidden for security reasons. You currently don't have access to this
-> membership resource. Contact your team's Account Holder, Gregor MacLennan, or an Admin.
+> membership resource. Contact your team's Account Holder or an Admin.
 
-So with a Developer role you can **add** devices and **list** them through the EAS CLI, but
-you cannot rename, remove, or audit them. Those need Account Holder or Admin.
+**But you do not need it.** Expo keeps its own copy of the device list, and its permissions
+are separate from Apple's. Go to the project on expo.dev → **Credentials** → **Apple
+Devices**. I can see my registered iPhone there and rename it, with only a Developer role on
+Apple.
 
-**App Manager**, which is higher than Developer but still below Admin — may
-or may not work. Apple's message names Admin specifically. **Worth just opening that
-URL and seeing if you are App Manager.** If it loads, device management is not a bottleneck; if it shows the same
-error, only Gregor can do it.
+So: **name devices in the Expo dashboard as you register them.** `eas device:list` shows the
+name as "Unknown" otherwise, and working out later which UDID is whose would be difficult.
 
-Practical effect: **write down who each phone belongs to as you register it.** You will not
-be able to tidy the list up afterwards, and `eas device:list` shows the name as "Unknown".
-Working out later which UDID is whose would be difficult.
+The one thing that does still need an Apple Admin is clearing out old devices against the
+100-device yearly limit.
 
-This also matters for the 100-device limit — only an Admin can clear out old devices.
-
-Run this **before** paying for an ad-hoc build. Every phone that needs to install the build
-must already appear in this list.
+Run `eas device:list` **before** paying for an ad-hoc build. Every phone that needs to
+install the build must already appear.
 
 ### Collecting UDIDs from non-technical testers
 
 A UDID is a long unique code identifying one specific iPhone. Testers do not need to know
 what it is, and should not have to hunt for it.
 
-**The easy way — send them a link.** Run `eas device:create`, choose the website/QR option,
-and send the link to the tester. They:
+**The easy way — send them a link or QR code.** Get one from the Expo dashboard
+(Credentials → Apple Devices → Register Apple device) or from `eas device:create`, and send
+it to the tester. They:
 
 1. Open the link **on their iPhone** (not a computer — it must be the phone being registered)
 2. Tap through to install a small configuration profile
@@ -600,6 +607,27 @@ the main limitation to understand before relying on this for CoMapeo testing.
 
 ---
 
+## GitHub Actions
+
+There is a working example in this repo: `.github/workflows/build-ios.yml`. It follows the
+same shape as CoMapeo's existing Android workflows — `expo/expo-github-action@v8`, then
+`eas build --no-wait`.
+
+Two deliberate differences from CoMapeo's Android workflows:
+
+- **Manual trigger only** (`workflow_dispatch`). Every EAS build costs about $1 and the
+  plan's included builds are used up. Do not make iOS build on every push without checking
+  the quota.
+- **No PR comment.** CoMapeo posts build links using a GitHub App token
+  (`RELEASE_BOT_APP_ID`). This repo has no such app, so the link goes to the workflow summary
+  page instead.
+
+**The build half needs no Apple credentials at all** — only `EXPO_TOKEN`. So CI can be built
+and tested while the Apple side is still blocked. Only the _submit_ half needs an App Store
+Connect API key.
+
+I do not have the right role to get the EXPO TOKEN so I could not test it out.
+
 ## Settings to copy into comapeo-mobile
 
 - **`ITSAppUsesNonExemptEncryption: false`** — set this. Without it, every single upload
@@ -616,12 +644,17 @@ the main limitation to understand before relying on this for CoMapeo testing.
 
 ## Still unknown
 
-Things I did not get to test, because the account agreements were outstanding at the time:
+Everything here was blocked by account access, not by anything technical:
 
-- **Ad-hoc distribution end to end.** Devices register fine, but I never got as far as
-  building and installing. Next step is `eas build --platform ios --profile preview`, then
-  open the install link on a registered iPhone.
+- **Ad-hoc distribution end to end.** Devices register fine, but the build needs a signing
+  certificate, which needs Admin. Next step once that exists:
+  `eas build --platform ios --profile preview`, then open the install link on a registered
+  iPhone.
 - **TestFlight** — creating the app record, uploading, inviting testers.
+- **The GitHub Actions workflow.** `.github/workflows/build-ios.yml` is written and the YAML
+  is valid, but it never ran — the repo has no `EXPO_TOKEN`, and a Developer role on Expo
+  cannot create one. In comapeo-mobile this is not a problem, since a token is already there.
+  Treat the workflow as a starting point, not something proven.
 
 ---
 
