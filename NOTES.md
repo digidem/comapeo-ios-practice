@@ -16,37 +16,58 @@ Everything below is about iOS only. Android does not change.
 
 Do these first. They take days, not minutes, because they need other people.
 
-### 1. The Apple account must be unblocked
+### 1. Apple account agreements can silently block everything
 
 We have an Apple Developer account for Awana. The legal entity name is **DTWO LTD**.
 **Gregor is the Account Holder.**
 
-When I (Cindy) tried to create the app in App Store Connect, this appeared:
+Apple has several agreements that expire or get updated. When any of them is outstanding,
+work stops — and the error you get often has nothing to do with agreements.
 
-> The Apple Developer Program License Agreement has been updated and needs to be reviewed.
-> In order to update your existing apps and submit new apps, the Account Holder must review
-> and accept the updated agreement.
+Here are three to know about, all found in **App Store Connect → Business → Agreements**
+(https://appstoreconnect.apple.com/business):
 
-This blocks **everybody on the team**, no matter what role they have. Nobody can create
-apps or submit builds until it is accepted. Only the Account Holder can accept it. An Admin
-cannot.
+| Agreement                 | Who can fix it          |
+| ------------------------- | ----------------------- |
+| Program License Agreement | Account Holder only     |
+| Paid Apps                 | Account Holder only     |
+| EU trader status (DSA)    | Account Holder or Admin |
 
-So: I have a meeting scheduled for Tuesday, August 4, 2026 to **ask Gregor to sign in at developer.apple.com/account and accept the agreement.** Nothing else about iOS submission can happen first.
+**The Program License Agreement** shows as a banner at developer.apple.com/account. Until
+the Account Holder accepts it, nobody can create apps or submit builds, whatever their role.
 
-Apple updates this agreement now and then. If a release suddenly cannot be submitted, check
-this before looking for a bug.
+**Paid Apps** is a separate agreement for selling apps. Worth knowing: the **nonprofit fee
+waiver requires NOT having a Paid Applications Agreement**, and CoMapeo is free with no
+in-app purchases. So do not renew this one automatically — ask first.
 
-**But it does not block everything.** Apple has two separate websites, and the agreement
-only stops one of them:
+**EU trader status** is a real legal requirement, not an Apple formality. Under the EU
+Digital Services Act, apps without a declared trader status **are removed from the App Store
+in the EU**. Apple's deadline was February 2025. Declaring as a trader means publishing
+contact details on the App Store product page. This has to be sorted before CoMapeo can be
+distributed in Europe.
 
-| Site              | What it does                                             | Blocked? |
-| ----------------- | -------------------------------------------------------- | -------- |
-| App Store Connect | App records, TestFlight, submitting                      | **Yes**  |
-| Developer Portal  | Certificates, provisioning profiles, registering devices | **No**   |
+### What an agreement problem looks like
 
-I registered a test device successfully while the agreement was still unaccepted. So
-**ad-hoc / internal distribution can be set up now**; only TestFlight and store submission
-have to wait.
+The error usually does not say "agreement". `eas build --platform ios --profile preview`
+failed like this:
+
+    ✖ Failed to register bundle identifier com.comapeo.practice
+    › Agreement Expired
+      The following agreement has expired: Paid Apps.
+
+Registering a bundle ID looks like a Developer Portal job, but it checks App Store Connect's
+agreements underneath. **So if a build fails at "register bundle identifier", check the
+agreements before looking for a bug in the config.**
+
+Some things do keep working — I registered a test device fine while agreements were
+outstanding:
+
+| Task                            | Blocked by agreements? |
+| ------------------------------- | ---------------------- |
+| Registering test devices        | No                     |
+| `eas device:list`               | No                     |
+| Registering a bundle identifier | **Yes**                |
+| Builds, TestFlight, submitting  | **Yes**                |
 
 ### 2. You need the right role
 
@@ -56,10 +77,31 @@ Apple roles are not all the same:
 | ----------------------------------------- | -------------------- |
 | Register test devices                     | Developer is enough  |
 | List devices via `eas device:list`        | Developer is enough  |
+| **Create a signing certificate**          | **Admin**            |
 | **View or rename devices on the website** | **Admin**            |
 | Create the app in App Store Connect       | App Manager or Admin |
 | Submit to TestFlight or the store         | App Manager or Admin |
 | Create an API key for CI                  | Admin                |
+
+**A Developer role cannot build a signed app at all.** Trying to create a distribution
+certificate fails with:
+
+    ✖ Failed to create Apple distribution certificate
+    Error: Apple 403 detected - Access forbidden.
+    This request is forbidden for security reasons - You currently don't have access to
+    this membership resource. Contact your team's Account Holder or an Admin.
+
+This is a **permissions** error, not an agreements one — the two are separate walls. Fixing
+the agreements does not fix this, and vice versa.
+
+Signing certificates are the thing every real build needs, so whoever is doing iOS releases
+needs at least Admin for this part. Registering devices is the only Apple-side task a plain
+Developer can actually do.
+
+**Useful command:** `eas credentials --platform ios` manages all of this without running a
+build. It logs into Apple and shows a menu for distribution certificates, provisioning
+profiles, and the **App Store Connect API key** used by CI. Good way to test what your role
+can actually do before spending money on a build that fails.
 
 I have a plain **Developer** role and it was enough to register a device. So the everyday
 build-and-test work does not need a role upgrade. The upgrade is only needed for the App
@@ -446,9 +488,7 @@ is registered. When it works the phone says:
 
 > Your device is ready to run internal distribution builds
 
-I did this successfully with a plain **Developer** role, **while the License Agreement was
-still blocking App Store Connect** — so this part is not blocked and does not need a role
-upgrade.
+A plain **Developer** role is enough for this — no role upgrade needed.
 
 A simulator has no UDID and cannot be registered. This step always needs real hardware.
 
@@ -576,11 +616,12 @@ the main limitation to understand before relying on this for CoMapeo testing.
 
 ## Still unknown
 
-Things I could not finish testing:
+Things I did not get to test, because the account agreements were outstanding at the time:
 
-**Blocked until Gregor accepts the License Agreement:**
-
-- TestFlight — creating the app record, uploading, inviting testers
+- **Ad-hoc distribution end to end.** Devices register fine, but I never got as far as
+  building and installing. Next step is `eas build --platform ios --profile preview`, then
+  open the install link on a registered iPhone.
+- **TestFlight** — creating the app record, uploading, inviting testers.
 
 ---
 
