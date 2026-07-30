@@ -1,181 +1,599 @@
-# iOS rehearsal — notes
+# Putting CoMapeo on iOS — what I learned
 
-Practice app for working out the iOS build/submit pipeline before doing it for CoMapeo.
-The app is disposable; these notes are the point.
+This repo is a small practice app. It is not real software. I built it to try the iOS
+build-and-publish steps on something simple, so that doing it on comapeo-mobile is not the
+first attempt.
 
-## Apple account
+This document is the result. It is a how-to for adding iOS to comapeo-mobile, plus the
+reason behind each step. Where it says "I tested this", it means it was tried in this
+practice app and the result is written down.
 
-We already have an organizational Apple Developer account for Awana, under the legal
-entity **DTWO LTD**.
+Everything below is about iOS only. Android does not change.
 
-- **Gregor** is the Account Holder — anything admin-like probably needs him.
+---
 
-**The Program License Agreement blocks the whole account, not just one role.** Apple
-periodically updates it, and until the **Account Holder** accepts, nobody on the team can
-create apps, submit, or update — regardless of their role. Only the Account Holder can
-accept it; Admins can't. Hit this immediately on pressing **+ → New App**:
+## Start here: things that block you
+
+Do these first. They take days, not minutes, because they need other people.
+
+### 1. The Apple account must be unblocked
+
+We have an Apple Developer account for Awana. The legal entity name is **DTWO LTD**.
+**Gregor is the Account Holder.**
+
+When I (Cindy) tried to create the app in App Store Connect, this appeared:
 
 > The Apple Developer Program License Agreement has been updated and needs to be reviewed.
 > In order to update your existing apps and submit new apps, the Account Holder must review
 > and accept the updated agreement.
 
-Worth checking before any planned release — it can appear at any time and stops submissions
-cold, with a fix only one person can perform.
+This blocks **everybody on the team**, no matter what role they have. Nobody can create
+apps or submit builds until it is accepted. Only the Account Holder can accept it. An Admin
+cannot.
 
-**Roles:** a plain Developer role can't create app records or manage signing certificates —
-that needs **App Manager** or **Admin**. Creating an **App Store Connect API key** (what CI
-uses to submit) needs Admin. Check your own role in App Store Connect → Users and Access.
+So: I have a meeting scheduled for Tuesday, August 4, 2026 to **ask Gregor to sign in at developer.apple.com/account and accept the agreement.** Nothing else about iOS submission can happen first.
 
-## Plugins inject Info.plist keys you didn't ask for
+Apple updates this agreement now and then. If a release suddenly cannot be submitted, check
+this before looking for a bug.
 
-The main finding so far, and CoMapeo will hit it too.
+**But it does not block everything.** Apple has two separate websites, and the agreement
+only stops one of them:
 
-Adding three plugins (location, camera, audio) also produced:
+| Site              | What it does                                             | Blocked? |
+| ----------------- | -------------------------------------------------------- | -------- |
+| App Store Connect | App records, TestFlight, submitting                      | **Yes**  |
+| Developer Portal  | Certificates, provisioning profiles, registering devices | **No**   |
 
-- `NSLocationAlwaysAndWhenInUseUsageDescription` and `NSLocationAlwaysUsageDescription` —
-  `expo-location` writes all three location keys unconditionally, with generic text
-  ("Allow $(PRODUCT_NAME) to access your location"). So the app advertises **background
-  location** with no justification, which is the worst combination for review.
-- `UIBackgroundModes: ["audio"]` from `expo-audio` — this app never plays background audio.
-- `NSMotionUsageDescription` — sensor never used.
+I registered a test device successfully while the agreement was still unaccepted. So
+**ad-hoc / internal distribution can be set up now**; only TestFlight and store submission
+have to wait.
 
-**`ios.infoPlist` in `app.json` can only add or overwrite keys — it cannot remove them.**
-Setting a key to `null` writes an empty object `{}` rather than deleting it, and setting
-`UIBackgroundModes: []` is overridden straight back to `["audio"]` by the plugin. An empty
-usage string is worse than the boilerplate: iOS crashes when a permission is requested
-whose description is missing or malformed.
+### 2. You need the right role
 
-Removing a plugin-injected key takes a **config plugin** that deletes it during prebuild —
-the pattern CoMapeo already uses in `expo-config-plugins/`
-(e.g. `removeMediaPlaybackPermission.js` does exactly this on the Android side).
+Apple roles are not all the same:
 
-Also verify against the real `Info.plist` in a built `.ipa` — `expo config --type
-introspect` only shows what Expo _intends_ to write.
+| You want to                               | You need             |
+| ----------------------------------------- | -------------------- |
+| Register test devices                     | Developer is enough  |
+| List devices via `eas device:list`        | Developer is enough  |
+| **View or rename devices on the website** | **Admin**            |
+| Create the app in App Store Connect       | App Manager or Admin |
+| Submit to TestFlight or the store         | App Manager or Admin |
+| Create an API key for CI                  | Admin                |
 
-**Verified on a simulator build:** all three prompts showed our configured usage strings
-verbatim, so `app.json` → prebuild → `Info.plist` → user-facing dialog works as expected.
+I have a plain **Developer** role and it was enough to register a device. So the everyday
+build-and-test work does not need a role upgrade. The upgrade is only needed for the App
+Store Connect side.
 
-**The leftover `Always` keys did not affect the prompt.** The location dialog offered only
-_Allow Once / Allow While Using App / Don't Allow_ — no "Always Allow" — even with
-`NSLocationAlwaysAndWhenInUseUsageDescription` still in the plist. iOS drives the prompt from
-what the app **requests**, not from what's declared. So the injected keys are a
-**review-surface** problem (a reviewer sees background location declared and may ask why),
-not a runtime one.
+**Erik has App Manager**, which covers creating the app record and submitting to TestFlight
+— so he is not blocked on role for the main work. (App Manager is still below Admin, so a
+few things like managing the devices list may need Gregor.)
 
-> Gotcha: run introspection with an explicit `cd` into this repo. From the wrong directory
-> it silently reports comapeo-mobile's config, which looks plausible and is wrong.
+Check your own role in App Store Connect under **Users and Access**.
 
-## Local iOS builds need Xcode 26.4 — EAS builds don't
+### 3. Xcode must be new enough to build locally
 
-**Expo SDK 56 requires Xcode 26.4.** Building locally on Xcode 16.4 fails with one useful
-line buried in ~7,500 lines of log:
+Expo SDK 56 needs **Xcode 26.4 or newer**. I had 16.4 and the build failed.
+
+The error was one line hidden in about 7,500 lines of output:
 
     package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.1.0
 
-(Xcode 16.4 ships Swift 6.1; SDK 56 needs 6.2.) Everything else in that output — 105 targets,
-`ExpoModulesJSI` script failure, `IDELogStore` warnings — is noise. When `xcodebuild` exits
-65, grep the log for `error:` rather than reading it:
+**Tip:** when an iOS build fails, do not read the whole log. Search it:
 
     grep -nE "error:" .expo/xcodebuild.log | grep -v IDELogStore
 
-**EAS cloud builds are unaffected** — their images already run Xcode 26.4. This is the real
-tradeoff for CoMapeo:
+**Important:** this only affects builds on your own Mac. **EAS cloud builds work fine**,
+because EAS machines already have a new Xcode. So you are not blocked — you can build on
+EAS while you download Xcode. However, EAS builds cost $1 each.
 
-- EAS builds insulate the team from local toolchain drift; anyone can build regardless of
-  their Xcode version.
-- Local builds are free (no EAS build minutes) but require **every developer on Xcode 26.4+**.
-  Unlike Android, where NDK/Gradle versions are pinned in-repo, Xcode is a machine-level
-  install that can't be pinned per project.
+This is a real difference from Android. On Android the tool versions are pinned inside the
+repo, so everyone gets the same ones. Xcode is installed on the machine and cannot be pinned
+per project. So every developer who wants to build iOS locally has to keep Xcode updated
+themselves.
 
-`eas build --local` additionally needs **fastlane** on PATH (`spawn fastlane ENOENT` if
-missing). comapeo-mobile has a `Gemfile` pinning CocoaPods but no fastlane, and
-`expo prebuild` doesn't generate one — so iOS local builds need that added.
+---
 
-## Permission hooks hold per-call state
+## Permissions
 
-`useCameraPermissions()` (expo-camera) and friends keep their own `useState` **per call
-site**. Calling the same hook in two components gives two independent copies: request in one,
-and the other never updates — it silently shows a stale status forever.
+CoMapeo needs at least three: location, camera, microphone.
 
-Fix is a single call high up, passed down. Worth watching for in CoMapeo, where the same
-permission is read in several places.
+### How CoMapeo does it on Android today
 
-Related: these hooks start at "undetermined" and only become accurate after a request, so
-anything that displays status needs a `get…PermissionsAsync()` check on mount, plus a
-re-check when the app returns to the foreground (granting in Settings backgrounds the app).
+- **Camera and location** are asked at launch, before onboarding.
+- **Microphone** is asked later, when the user goes to record audio. There is a screen
+  explaining why first (`AudioAskPermissionBottomSheet`), and then the system asks.
 
-## Where Info.plist actually lives
+I copied this same shape into the practice app and it works on iOS.
 
-`Info.plist` is iOS's app manifest — roughly `AndroidManifest.xml`'s counterpart. It holds
-the bundle ID, version, background modes, and the permission usage strings iOS shows in the
-system prompt. Apple's reviewers read it.
+### Write the permissions once, in app.json
 
-In this app (Expo managed workflow) it is **not checked in and does not exist in the repo**:
+You do not write iOS and Android permissions separately. You add the Expo plugin and it
+writes both:
 
-    app.json  →  expo prebuild  →  ios/…/Info.plist  →  .ipa
-      ↑                                  ↑
-    source of truth              generated, gitignored
+```json
+"plugins": [
+  ["expo-location", {
+    "locationWhenInUsePermission": "This app uses your location to record where observations were made."
+  }],
+  ["expo-camera", {
+    "cameraPermission": "This app uses the camera to attach photos to your observations."
+  }],
+  ["expo-audio", {
+    "microphonePermission": "This app uses the microphone to attach audio recordings to your observations."
+  }]
+]
+```
 
-EAS runs `prebuild` on its servers for every build, generating `ios/` fresh and discarding
-it. That's why the injected keys are invisible in the repo — they only appear in a file
-that exists mid-build.
+**I tested this.** All three prompts on the iPhone showed exactly these sentences. So what
+you type here is what the user reads.
 
-Note comapeo-mobile is different: it has `ios/` checked in (bare workflow), so its
-`Info.plist` is a real, editable file there.
+Write real sentences. Apple rejects apps whose permission text is vague or missing. Say what
+the app does and why.
 
-## Decisions
+### iOS asks one at a time — this will catch you out
 
-- **`supportsTablet: false`** — not cosmetic. With `true`, Apple reviews the app on an iPad
-  and iPad layout problems become rejectable. CoMapeo is phone-oriented, so same there.
-- **`expo-camera`, not `react-native-vision-camera`** — vision-camera is a heavier native
-  module with more ways to fail on iOS. Start with the basics; if a build breaks it should
-  be Apple's signing, not a third-party camera library.
-- **When-in-use location only** — no background location. It needs a real justification at
-  review and this app has no tracks feature to point at.
-- **`ITSAppUsesNonExemptEncryption: false`** — keep. Without it every upload stalls behind a
-  manual export-compliance questionnaire.
-- **Local network / Bonjour removed** — CoMapeo needs it for sync; this app has no sync and
-  the issue didn't ask for it.
+Android has `PermissionsAndroid.requestMultiple([...])`. You give it a list, it handles them.
 
-`expo.name` is user-visible in the permission dialogs (`"comapeo-ios-practice" Would Like to
-Access the Camera`), so it needs to be a real display name, not a slug. CoMapeo already
-handles this via `APP_NAME` in `app.config.js`.
+**iOS has nothing like this.** It shows one dialog at a time and queues the rest. If you ask
+for two permissions at once, **the second dialog can be lost.**
 
-## eas.json — what iOS specifically needs
+So on iOS you must wait for each one to finish:
 
-CoMapeo already has an `eas.json` with iOS entries. The iOS-specific parts worth knowing:
+```tsx
+useEffect(() => {
+  (async () => {
+    await location.request();
+    await camera.request(); // only after location is answered
+  })();
+}, []);
+```
 
-**Build numbers.** iOS has two version fields: `version` (`CFBundleShortVersionString`, the
-"1.0.0" users see) and `buildNumber` (`CFBundleVersion`), which **must increase on every
-upload** — Apple rejects a duplicate outright. So the store profile wants
-`autoIncrement: true`, paired with `cli.appVersionSource: "remote"` (EAS tracks the number
-server-side, so nothing to commit and CI can't collide). Without it the _second_ upload
-fails with "bundle version must be higher than the previously uploaded version".
-Only needed on the store profile — internal builds never reach App Store Connect.
+If someone converts the Android `requestMultiple` call to a `Promise.all` on iOS, camera
+will silently never be asked. This is easy to miss because nothing errors.
 
-**`distribution: "internal"` already means ad-hoc** on a standard Organization account.
-There is no extra field to set. `ios.enterpriseProvisioning` looks relevant but applies only
-to **Apple Enterprise Program** accounts ($299/yr in-house distribution) — setting it on a
-standard account is misleading noise.
+### iOS only asks once. Ever.
 
-**`simulator: true` builds without any signing.** A simulator build needs no certificate, no
-provisioning profile, and no Apple account at all — so it works even while the account is
-blocked. Useful as a pure "does this compile for iOS" check, and it runs on EAS's Macs so no
-local Xcode is required.
+This is the biggest difference from Android.
 
-**`submit.production: {}` can start empty.** EAS prompts for the App Store Connect app record
-and credentials on first submit.
+- **Android:** if the user denies, you can usually ask again.
+- **iOS:** if the user denies, **the system never shows that dialog again.** Calling
+  `request()` does nothing at all. No error, no dialog.
 
-**Builds cost money once the plan's credits run out.** The digidem plan's included builds
-were already used up — additional builds bill pay-as-you-go (~$1 each). Worth batching config
-changes rather than rebuilding to test one tweak, and worth checking the quota before wiring
-up a workflow that builds on every push.
+After a denial the only way to get the permission is for the user to go to the **Settings
+app** and turn it on by hand.
 
-## Environment
+So every permission screen needs two versions, for example:
 
-Expo SDK 56.0.12 · React 19.2.3 · React Native 0.85.3 (matches
-`refactor/core-react-native-module`) · Node 24.13.0 · eas-cli 21.4.0 ·
-EAS project `@digidem/comapeo-ios-practice` · bundle ID `com.comapeo.practice`
+```tsx
+{
+  permission.canAskAgain ? (
+    <Button title="Allow" onPress={() => permission.request()} />
+  ) : (
+    <Button title="Go to Settings" onPress={() => Linking.openSettings()} />
+  );
+}
+```
 
-Versions pinned exact, no `^`/`~`. `expo install` adds tilde ranges — strip them after.
-Global eas-cli is per-Node-version; switching Node hides it.
+`canAskAgain` is how you know which one to show. When it is `false`, the "Allow" button is
+useless — it must become "Go to Settings".
+
+**I tested this**: denied camera, opened the camera screen, and no dialog appeared. Only
+the Settings button worked.
+
+### Re-check when the user comes back
+
+When the user taps "Go to Settings", your app goes to the background. When they come back,
+your app still thinks the permission is denied — because nothing told it otherwise.
+
+So listen for the app coming back to the front and check again:
+
+```tsx
+useEffect(() => {
+  const sub = AppState.addEventListener("change", (state) => {
+    if (state === "active") check();
+  });
+  return () => sub.remove();
+}, [check]);
+```
+
+**I tested this** and it works. CoMapeo already does something like this in
+`AudioAskPermissionBottomSheet.tsx`, but with **two** listeners — `AppState` _and_
+`useFocusEffect`. The comment there explains why: when the app passcode is on, the timing is
+different and one listener alone misses the change. Keep both. Do not simplify that file
+without reading the comment.
+
+### The pre-prompt screen is worth keeping
+
+CoMapeo shows its own screen before asking for the microphone, with "Not Now" and "Allow".
+
+This matters more on iOS than Android, because of the one-shot rule above.
+
+- If the user taps **"Not Now"** on _our_ screen, nothing is spent. We can ask again later.
+- If the user denies the _system_ dialog, it is gone forever.
+
+So the pre-prompt protects the one chance you get. Worth doing for camera and location too
+on iOS, not just audio.
+
+### Careful: permission hooks keep separate state
+
+`useCameraPermissions()` from expo-camera keeps its own state **each time you call it**.
+
+I hit this bug: the hook was called in `App.tsx` _and_ in the home screen. The permission
+was granted through one of them, and the other one kept saying "not asked" forever. They
+never talk to each other.
+
+**Fix:** call it once, high up, and pass the value down as a prop.
+
+Worth checking in comapeo-mobile, where permissions are read in several places.
+
+Also: these hooks start out as "undetermined" and only become correct after you request. If
+a screen just _displays_ permission status, it needs to call `getPermissionsAsync()` when it
+mounts, or it will show the wrong thing.
+
+---
+
+## The "Always" location permission
+
+CoMapeo issue **#2012** says to remove `ACCESS_BACKGROUND_LOCATION` on Android. The reason:
+the app uses a foreground service, and Android already counts that as foreground location.
+The extra permission just makes Play Store approval harder.
+
+**The same thinking probably applies on iOS**, though it still needs testing on a device.
+
+iOS has no foreground services. But it has an equivalent: an app with
+`UIBackgroundModes: ["location"]` keeps getting location while in the background, and iOS
+shows a blue bar at the top so the user can see it. That works with plain **"When In Use"**
+permission.
+
+iOS "Always" is meant for apps that track location with no user involvement at all. Tracks
+is not that — the user starts it and can see it running.
+
+**So iOS tracks likely needs `UIBackgroundModes` plus When-In-Use, not "Always".** Same
+benefit as #2012: one less permission to ask for, and an easier review.
+
+This matters for the next section.
+
+---
+
+## Expo plugins add Info.plist keys you did not ask for
+
+### What Info.plist is
+
+It is the iOS version of `AndroidManifest.xml`. It holds the bundle ID, the version, and the
+permission text. **Apple's reviewers read this file.**
+
+In comapeo-mobile the `ios/` folder is checked in, so `Info.plist` is a real file you can
+open. But **do not edit it by hand** — `expo prebuild` can overwrite it. Change `app.json`
+instead.
+
+### The problem
+
+I added three plugins. They also added these, which I never asked for (and don't want!):
+
+| Key added                                      | Added by       | Why it is a problem                        |
+| ---------------------------------------------- | -------------- | ------------------------------------------ |
+| `NSLocationAlwaysAndWhenInUseUsageDescription` | expo-location  | Says the app wants **background location** |
+| `NSLocationAlwaysUsageDescription`             | expo-location  | Same, older version of the key             |
+| `UIBackgroundModes: ["audio"]`                 | expo-audio     | Says the app plays audio in the background |
+| `NSMotionUsageDescription`                     | something else | Motion sensor, never used                  |
+
+The location ones come with Expo's default text — "Allow $(PRODUCT_NAME) to access your
+location" — which explains nothing.
+
+Given the section above, this is the wrong message to send. We are trying to _move away_
+from background location, and the file says we want it.
+
+### How bad is it really
+
+**I tested this.** The location dialog showed only _Allow Once / Allow While Using App /
+Don't Allow_. There was **no "Always Allow"** option, even with those keys present.
+
+So iOS builds the dialog from what the app **asks for**, not what the file declares. The
+extra keys do not break the app.
+
+But **App Store reviewers read the file**, not the dialog. A reviewer can see background
+location declared and ask why. That is the actual risk.
+
+### You cannot delete these from app.json
+
+I tried. It does not work:
+
+- Setting a key to `null` writes an **empty value** instead of removing it. That is worse —
+  iOS **crashes** if it asks for a permission whose text is empty.
+- Setting `UIBackgroundModes: []` gets overwritten straight back to `["audio"]` by the
+  plugin.
+
+`ios.infoPlist` in `app.json` can only **add or change** keys. It cannot remove them.
+
+### How to actually remove them
+
+Write a small config plugin that deletes the keys during prebuild.
+
+CoMapeo already does exactly this on Android — see
+`expo-config-plugins/removeMediaPlaybackPermission.js`. Same idea, iOS side.
+
+**Still to do.** Not done in the practice app.
+
+---
+
+## Building and submitting
+
+### eas.json
+
+CoMapeo already has one with iOS entries. These are the iOS-specific parts:
+
+**Build numbers must always go up.** iOS has two numbers: the `version` users see ("1.0.0")
+and the `buildNumber`. Apple **rejects** any upload whose build number was used before. So:
+
+```json
+"cli": { "appVersionSource": "remote" },
+"build": {
+  "production": { "distribution": "store", "autoIncrement": true }
+}
+```
+
+`appVersionSource: "remote"` means EAS keeps the number on its servers, so nobody has to
+commit it and CI cannot clash. `autoIncrement` bumps it each build.
+
+Without this your **second** upload fails. The first works fine, which makes it confusing.
+
+**`distribution: "internal"` already means ad-hoc.** There is nothing else to set. Ignore
+`ios.enterpriseProvisioning` — that is only for Apple Enterprise accounts ($299/yr), which
+we do not have.
+
+**`simulator: true` builds with no signing at all.** No certificate, no Apple account. This
+is how I kept working while the account was blocked. Very useful.
+
+**`submit.production: {}` can be empty** to start. EAS asks for what it needs the first time.
+
+### Builds cost money
+
+The digidem EAS plan's included builds are already used up. Each build now costs about $1.
+
+So: batch your changes. Do not rebuild to test one small config change. And check the
+remaining quota before setting up CI that builds on every push.
+
+### Two ways to build
+
+|                     | Cost     | Needs                                   |
+| ------------------- | -------- | --------------------------------------- |
+| `eas build` (cloud) | ~$1 each | Nothing local                           |
+| `eas build --local` | Free     | Xcode 26.4+, **and fastlane installed** |
+| `npx expo run:ios`  | Free     | Xcode 26.4+                             |
+
+`eas build --local` fails with `spawn fastlane ENOENT` if fastlane is missing. comapeo-mobile
+has a `Gemfile` for CocoaPods but no fastlane, and `expo prebuild` does not add one.
+
+For everyday work `npx expo run:ios` is the fastest, because you can then use Metro
+hot-reload and never rebuild.
+
+These two behave differently:
+
+- **`npx expo run:ios`** builds, then **opens the simulator and installs the app by itself**.
+  Nothing to do beforehand.
+- **`eas build --local`** only produces a build file. It does not open or install anything —
+  you open the simulator yourself and then run `eas build:run --platform ios --latest`.
+
+---
+
+## Simulator vs. real iPhone
+
+You do **not** need an iPhone for most of this work. The simulator comes free with Xcode and
+covers almost everything. But some things only exist on real hardware, and it is worth
+knowing which is which before planning who does what.
+
+Not everyone on the team has an iPhone. Anything in the right-hand column below needs to be
+handed to someone who does.
+
+### What works on the simulator
+
+- Building and running the app
+- **All three permission dialogs** — location, camera, microphone. The wording, the
+  Allow/Don't Allow buttons, the one-shot denial rule, the "Go to Settings" path. I tested
+  all of it on the simulator.
+- Resetting permissions to test the flow again (see below)
+- Simulated GPS coordinates — **Features → Location** in the Simulator menu lets you pick a
+  city or a moving route
+- Everything about `app.json`, Info.plist, and config plugins
+
+### What needs a real iPhone
+
+- **`eas device:create`** — registering a device UDID. A simulator has no UDID.
+- **Ad-hoc / internal distribution installs.** The whole point is installing on registered
+  hardware. Cannot be done on a simulator at all.
+- **TestFlight.** The TestFlight app only exists on real devices.
+- **The camera.** The simulator has no camera. The permission dialog appears and can be
+  granted, but there is no picture. `expo-camera` shows a blank or black view.
+- **The microphone.** Same idea — the prompt works, recording does not.
+- Real GPS behaviour: poor signal, drifting accuracy, indoor/outdoor
+- Anything about battery, performance, or heat
+
+### Resetting permissions to test again
+
+This is a super useful simulator trick. iOS only asks for a permission once, so to test the
+prompt a second time you have to clear it:
+
+    xcrun simctl privacy booted reset all com.comapeo.practice (or whatever your app is)
+
+Or, in the Simulator menu: **Device → Erase All Content and Settings** (heavier — wipes
+everything, not just permissions).
+
+There is no equivalent on a real iPhone short of deleting and reinstalling the app.
+
+### Practical suggestion
+
+Anyone can do the permission and config work on a simulator alone. When it comes to
+**ad-hoc distribution and TestFlight**, those steps need a real device — so it might be quite helpful to have a real iPhone.
+
+---
+
+## Ad-hoc / internal distribution
+
+This is the closest thing iOS has to sending someone an APK. The app installs straight from
+a link, with **no App Store and no Apple review**. It is how QA testing should work.
+
+The catch: it only installs on iPhones that were **registered before the build was made**.
+
+### Registering a device
+
+Run this and it prints a link and a QR code:
+
+    eas device:create
+
+The person opens that link **on the iPhone itself**, installs a small profile, and the phone
+is registered. When it works the phone says:
+
+> Your device is ready to run internal distribution builds
+
+I did this successfully with a plain **Developer** role, **while the License Agreement was
+still blocking App Store Connect** — so this part is not blocked and does not need a role
+upgrade.
+
+A simulator has no UDID and cannot be registered. This step always needs real hardware.
+
+### Checking what is registered
+
+    eas device:list
+
+It asks which Apple team first — pick **DTWO LTD**. Then it prints one block per device:
+
+    UDID             00008140-XXXXXXXXXXXXXXXX
+    Name             Unknown
+    Class            iPhone
+    Apple Team ID    XXXXXXXXXX
+    Apple Team Name  DTWO LTD (Company/Organization)
+
+What to look at:
+
+- **Is the phone listed at all?** That is the real question. If it appears, registration
+  worked and it can install ad-hoc builds.
+- **`Name` says "Unknown"** — this is normal and not a problem. Registering by link sends the
+  UDID but not the phone's name. It only matters once several devices are listed and you
+  cannot tell them apart.
+- **`Class`** should say `iPhone`.
+- **`Apple Team ID`** should be the same for every device. If one shows a different team, it
+  was registered under the wrong account and will not work.
+
+**Do not paste real UDIDs into this repo or any public place.** A UDID permanently
+identifies one physical phone and cannot be changed. Keep them in the Apple portal, where
+they already are.
+
+### Managing devices needs an Admin
+
+Registering a device works with a plain Developer role, and so does `eas device:list`. But
+the device list **on Apple's website** does not. Opening
+developer.apple.com/account/resources/devices/list as a Developer gives:
+
+> This request is forbidden for security reasons. You currently don't have access to this
+> membership resource. Contact your team's Account Holder, Gregor MacLennan, or an Admin.
+
+So with a Developer role you can **add** devices and **list** them through the EAS CLI, but
+you cannot rename, remove, or audit them. Those need Account Holder or Admin.
+
+**App Manager**, which is higher than Developer but still below Admin — may
+or may not work. Apple's message names Admin specifically. **Worth just opening that
+URL and seeing if you are App Manager.** If it loads, device management is not a bottleneck; if it shows the same
+error, only Gregor can do it.
+
+Practical effect: **write down who each phone belongs to as you register it.** You will not
+be able to tidy the list up afterwards, and `eas device:list` shows the name as "Unknown".
+Working out later which UDID is whose would be difficult.
+
+This also matters for the 100-device limit — only an Admin can clear out old devices.
+
+Run this **before** paying for an ad-hoc build. Every phone that needs to install the build
+must already appear in this list.
+
+### Collecting UDIDs from non-technical testers
+
+A UDID is a long unique code identifying one specific iPhone. Testers do not need to know
+what it is, and should not have to hunt for it.
+
+**The easy way — send them a link.** Run `eas device:create`, choose the website/QR option,
+and send the link to the tester. They:
+
+1. Open the link **on their iPhone** (not a computer — it must be the phone being registered)
+2. Tap through to install a small configuration profile
+3. Go to Settings when prompted and tap Install
+
+That is all. The UDID is sent automatically and they never see it. This is the method to use
+with field testers or anyone non-technical.
+
+**The manual way**, if the link method fails: they connect the iPhone to a Mac, open Finder,
+click the phone in the sidebar, and click the text under the device name until the UDID
+appears. Then right-click to copy it.
+
+**Privacy note worth mentioning to testers:** the profile they install only identifies the
+device for testing. It is normal for beta testing and can be removed afterwards in
+**Settings → General → VPN & Device Management**. Some people are (reasonably) wary of
+installing profiles, so it helps to say this up front.
+
+**For CoMapeo:** collect UDIDs from every tester before making a build. Apple's limit is 100
+devices per type per membership year, and the count only resets once a year.
+
+### Then build
+
+    eas build --platform ios --profile preview
+
+`preview` is the profile with `"distribution": "internal"`. The first time, EAS offers to
+create the signing certificate and provisioning profile — **say yes and let EAS manage
+them.** Hand-managing certificates is where most of the pain in iOS releases comes from.
+
+When it finishes, EAS gives an install URL and a QR code. Open it on a registered iPhone and
+the app installs.
+
+### The ordering trap — this one costs money
+
+**Register every device first, then build.**
+
+The list of allowed devices is baked into the build. A phone registered afterwards is not in
+it and simply cannot install the app. There is no way to add it later — you have to build
+again, and each build costs about $1.
+
+But for CoMapeo, when ready and interested, collect UDIDs from **everyone** who might test (QA, other developers, field
+testers) before building. Apple allows 100 devices per type per year.
+
+Ad-hoc is also the best way to prove the mechanism works: try installing on a phone that was
+**not** registered. It should fail. That failure is the system working correctly, and it is
+the main limitation to understand before relying on this for CoMapeo testing.
+
+---
+
+## Settings to copy into comapeo-mobile
+
+- **`ITSAppUsesNonExemptEncryption: false`** — set this. Without it, every single upload
+  stops and waits for you to answer an encryption questionnaire by hand in App Store Connect.
+- **`supportsTablet: false`** — this is not cosmetic. If it is `true`, **Apple tests the app
+  on an iPad**, and iPad layout problems can get you rejected. CoMapeo is a phone app.
+- **The app name shows in permission dialogs.** Ours said _"comapeo-ios-practice" Would Like
+  to Access the Camera_. So `name` must be a proper display name. CoMapeo already
+  handles this with `APP_NAME` in `app.config.js`.
+- **Bundle ID is permanent.** Once registered with Apple it can never be renamed or reused.
+  Be sure before creating it.
+
+---
+
+## Still unknown
+
+Things I could not finish testing:
+
+**Blocked until Gregor accepts the License Agreement:**
+
+- TestFlight — creating the app record, uploading, inviting testers
+
+---
+
+## Practice app setup, for reference
+
+Expo SDK 56.0.12 · React 19.2.3 · React Native 0.85.3 — same as
+`refactor/core-react-native-module` in comapeo-mobile.
+
+Node 24.13.0 · eas-cli 21.4.0 · EAS project `@digidem/comapeo-ios-practice` ·
+bundle ID `com.comapeo.practice`
+
+Two small things that wasted time:
+
+- Versions are pinned exact, with no `^` or `~`. `expo install` adds `~` — take it off after.
+- Global npm packages like eas-cli are installed **per Node version**. Switch Node with nvm
+  and the `eas` command seems to vanish. It is still there under the other version.
