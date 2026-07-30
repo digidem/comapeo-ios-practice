@@ -1,0 +1,78 @@
+# Builds an iOS app on EAS.
+#
+# Triggered by hand only (Actions tab → Build iOS → Run workflow), because each
+# EAS build costs money. Do not make this run on every push without checking the
+# build quota first.
+#
+# Needs one repository secret:
+#   EXPO_TOKEN — from expo.dev → Account Settings → Access Tokens
+#
+# This is an Expo token, not an Apple one. The build half of the pipeline needs
+# no Apple credentials at all.
+name: Build iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "EAS build profile"
+        required: true
+        default: "preview"
+        type: choice
+        options:
+          - development
+          - preview
+          - production
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Set up Expo and EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build on EAS
+        id: build
+        run: |
+          # --no-wait returns as soon as the build is queued, so the runner is
+          # not billed for the 10-20 minutes the build actually takes.
+          build_id=$( eas build \
+            --platform ios \
+            --profile "${{ inputs.profile }}" \
+            --json \
+            --non-interactive \
+            --no-wait | jq --raw-output '.[0].id' )
+
+          if [ -z "$build_id" ]; then
+            echo "Unable to get build ID"
+            exit 1
+          fi
+
+          echo "build_url=https://expo.dev/accounts/digidem/projects/comapeo-ios-practice/builds/$build_id" >> $GITHUB_OUTPUT
+
+      - name: Summarize
+        run: |
+          {
+            echo "### iOS build started"
+            echo ""
+            echo "Profile: \`${{ inputs.profile }}\`"
+            echo ""
+            echo "[Watch the build on EAS](${{ steps.build.outputs.build_url }})"
+          } >> $GITHUB_STEP_SUMMARY
