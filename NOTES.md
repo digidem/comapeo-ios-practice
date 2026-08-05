@@ -461,8 +461,8 @@ testers require a Beta App Review each time.
   testers see, and what would appear as the seller on a public listing.
 
   **It should say Awana Digital, and only Apple can change it.** Apple lets you set the
-  developer name **only when the first app is added to the account** — it cannot be edited
-  afterwards in the UI, so ours was set years ago (probably by the 2021 attempt).
+  developer name **only when the first app is added to the account**. It cannot be edited
+  afterwards in the UI, so ours was set years ago.
 
   To change it, the **Account Holder** files a request at https://developer.apple.com/contact/
   → Membership and Account. Apple will want documentation that Awana Digital is a legitimate
@@ -471,9 +471,6 @@ testers require a Beta App Review each time.
   **Do this before CoMapeo ships publicly.** Nothing is public yet, so it is cheap to fix now;
   correcting a seller name after users have seen it is much more awkward.
 
-  Changing the **legal entity name** is a separate and heavier process — a documented request
-  from the Account Holder, with D-U-N-S records matching. Worth bundling with the Account
-  Holder transition rather than doing separately. I couldn't see how to change it but hopefully we can.
 - **Nothing is public until someone submits for review.** Uploading to TestFlight and adding
   internal testers are both pre-review and invisible outside the team. An app only moves
   toward the store when someone deliberately submits it from the App Store tab. Worth knowing
