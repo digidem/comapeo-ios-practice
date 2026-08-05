@@ -28,22 +28,23 @@ Connect underneath.
 All three live in **App Store Connect → Business → Agreements**
 (https://appstoreconnect.apple.com/business):
 
-| Agreement                 | Who can fix it          |
-| ------------------------- | ----------------------- |
-| Program License Agreement | Account Holder only     |
-| Paid Apps                 | Account Holder only     |
-| EU trader status (DSA)    | Account Holder or Admin |
+| Agreement              | Who can fix it          | Status (Aug 2026)  |
+| ---------------------- | ----------------------- | ------------------ |
+| Free App Agreement     | Account Holder only     | Active             |
+| Paid Apps              | Account Holder only     | Pending — leave it |
+| EU trader status (DSA) | Account Holder or Admin | Active, non-trader |
 
 Two of these need thought, not just a click:
 
 - **Paid Apps** — the nonprofit fee waiver requires **not** having this agreement, and CoMapeo
-  is free with no in-app purchases. Do not renew it automatically. Ask first.
+  is free with no in-app purchases. Right now it sits as "Pending User Info." Leave it this way! We have the Free Apps Agreement active and don't need this completed and shouldn't as it will block our access to fee waivers.
+
 - **EU trader status** — a real legal requirement, not an Apple formality. Apps without a
   declared trader status **are removed from the EU App Store**. Declaring as a trader means
   publishing contact details on the product page. Must be sorted before CoMapeo ships in
-  Europe.
+  Europe. Right now we have said we are not a "trader" and are not planning on distributing in the EU for now.
 
-Account holder is **Gregor**. Legal entity is **DTWO LTD**.
+Account holder is **Gregor**. Legal entity is **DTWO LTD**. His personal account is the one associated and it is not ideal to be in that state. Emily will need to switch to being the account holder and provide some documentation at some point.
 
 ### Roles
 
@@ -313,6 +314,9 @@ iPhone short of deleting and reinstalling.
 The closest thing iOS has to sending someone an APK — installs from a link, no App Store, no
 review. But it only installs on iPhones **registered before the build was made**.
 
+**I tested this end to end** and it works: build, open the link on the phone, app installs and
+runs. One surprise, below.
+
 ### Registering devices
 
 Either the Expo dashboard (**Credentials → Apple Devices → Register Apple device**, which
@@ -348,10 +352,129 @@ matching UDIDs to people later is unpleasant. (Apple's 100-device-per-year limit
 First time, EAS offers to create the signing certificate and provisioning profile — **say yes
 and let EAS manage them.** Hand-managed certificates cause most iOS release pain.
 
-**Register every device before building.** The allowed-device list is baked into the build;
-a phone registered afterwards cannot install it, and there is no way to add one without
-rebuilding (~$1). Installing on an unregistered phone _should_ fail — that is the mechanism
-working.
+EAS checks the device list at build time. If a device was registered after the profile was
+made, it offers to regenerate the profile right there ("No, let me choose devices again"), so
+a newly registered phone is easy to include.
+
+**But once a build is finished, its device list is fixed.** A phone registered afterwards
+cannot install that build, and the only fix is another build (~$1). So register everyone
+before the build you intend to hand out. Installing on an unregistered phone _should_ fail —
+that is the mechanism working.
+
+### Testers must turn on Developer Mode (iOS 16+)
+
+**This is the awkward part of ad-hoc distribution.** The app installs fine, but on first
+launch:
+
+> "comapeo-ios-practice" [or whatever the app's name is] requires Developer Mode to run. Until Developer Mode has been
+> enabled this app will not be available for use.
+
+To fix it the tester must:
+
+1. Go to **Settings → Privacy & Security → Developer Mode** (near the bottom, under Security)
+2. Turn it on, accepting several serious-sounding security warnings
+3. **Restart the phone**
+
+**TestFlight is expected to avoid all of this** (store-signed, installed through Apple's own
+app), which would be an argument for using TestFlight rather than ad-hoc for non-technical testers — even though TestFlight adds a review step for external testers. I could not confirm it: by the time I installed via TestFlight my phone already had Developer Mode on, so nothing would have prompted either way. It would be good to ask a tester whose phone has never had it enabled to see if Developer Mode is required for TestFlight apps.
+
+---
+
+## TestFlight
+
+**I did this end to end.** It is the path CoMapeo releases will actually use, right?
+
+See above about Developer mode.
+
+### Ad-hoc and TestFlight need separate builds
+
+An ad-hoc build is signed with an **Ad Hoc** provisioning profile; TestFlight needs an **App
+Store** one. You cannot promote one to the other. You have to build twice, once per profile.
+
+The same distribution certificate can be used for both, though (there is only one per account), but a separate
+provisioning profile each. EAS handles this automatically.
+
+### The whole flow is two commands
+
+    eas build --platform ios --profile production
+    eas submit --platform ios --latest
+
+Then Apple processes the build for 5–30 minutes before it shows as _Ready to Test_.
+
+CoMapeo already has an app record in App Store Connect.
+
+### eas.json already handles build numbers
+
+CoMapeo's `cli` block already sets `appVersionSource: "remote"`, and `build.production`
+already sets `autoIncrement: true`. **Both are platform-agnostic, so iOS build numbers work
+with no change.**
+
+This matters more on iOS than Android. Apple **rejects** any upload that reuses a build
+number, and the failure hits the _second_ upload while the first one succeeds — confusing if
+you are not expecting it. I confirmed it worked here with the practice app: `✔ Incremented buildNumber from 1 to 2`.
+
+**The one real change needed in CoMapeo** is `submit.production`, which currently only has an `android`
+block:
+
+```json
+"submit": {
+  "production": {
+    "android": { "track": "production", "releaseStatus": "completed" },
+    "ios": { "ascAppId": "<CoMapeo's App Store Connect app ID>" }
+  }
+}
+```
+
+`ascAppId` is the numeric Apple ID on the app record's General Information page. Without it,
+`eas submit` logs into Apple to look it up on every run — fine by hand, but an unnecessary
+dependency in CI.
+
+### The API key: pick APP_MANAGER, not the default
+
+`eas submit` offers to create an **App Store Connect API key**. Apple defaults the role to
+**ADMIN**. I think it is ok to choose **APP_MANAGER** instead. The key only needs to upload builds, and it ends
+up living in CI secrets. An App Manager key can upload builds; an Admin key could restructure
+the whole Apple account.
+
+**The key is stored on EAS servers, not downloaded.** That is fine for `eas submit`, which
+then works from anywhere. But it means **there is no local `.p8`** to paste into GitHub
+secrets. If a workflow needs the raw file, create a second key at
+https://appstoreconnect.apple.com/access/integrations/api (Admin only) and keep a copy in a
+password manager; Apple only lets you download it once.
+
+### Submitting adds the whole team as testers, automatically
+
+EAS created a TestFlight group called "Team (Expo)" and **added everyone with App Store
+Connect access as internal testers** — for us that was Cindy, Erik, and Gregor (at two
+addresses). Everyone got an invitation email without being asked.
+
+For CoMapeo: tell people before the first submission, and decide deliberately who belongs in
+the group rather than letting it default to everyone with account access.
+
+Internal testers (up to 100) need **no Apple review**, so builds reach them quickly. External
+testers require a Beta App Review each time.
+
+### Two things to check before CoMapeo ships
+
+- **The seller name.** The invitation email came from **"Digital Democracy"**, not DTWO LTD —
+  the App Store Connect display name is not the legal entity name. That display name is what
+  testers see, and what would appear as the seller on a public listing.
+
+  **It should say Awana Digital, and only Apple can change it.** Apple lets you set the
+  developer name **only when the first app is added to the account**. It cannot be edited
+  afterwards in the UI, so ours was set years ago.
+
+  To change it, the **Account Holder** files a request at https://developer.apple.com/contact/
+  → Membership and Account. Apple will want documentation that Awana Digital is a legitimate
+  name for DTWO LTD — either a registered trade name / DBA, or a completed legal rename.
+
+  **Do this before CoMapeo ships publicly.** Nothing is public yet, so it is cheap to fix now;
+  correcting a seller name after users have seen it is much more awkward.
+
+- **Nothing is public until someone submits for review.** Uploading to TestFlight and adding
+  internal testers are both pre-review and invisible outside the team. An app only moves
+  toward the store when someone deliberately submits it from the App Store tab. Worth knowing
+  so nobody is nervous about uploading builds.
 
 ---
 
