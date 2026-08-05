@@ -1,31 +1,29 @@
-# Putting CoMapeo on iOS — what I learned
+# Putting CoMapeo on iOS
 
-A small practice app, built to try the iOS build-and-publish steps on something simple first.
-This document is the real output. "I tested this" means it was actually run and the result
-checked.
+Findings from a throwaway practice app built to work through the iOS build-and-publish
+process before doing it on comapeo-mobile. "Tested" means it was actually run and checked.
 
-iOS only. Android does not change.
+iOS only.
 
 ---
 
-## Access — sort this first
+## Access
 
-Two separate walls, and fixing one does not fix the other.
+Two separate walls - Agreements and Roles. Fixing one does not fix the other.
 
 ### Agreements
 
-Apple agreements expire or get updated, and while one is outstanding **nobody on the team can
-build or submit**, whatever their role. The error rarely says "agreement":
+While any Apple agreement is outstanding, **nobody on the team can build or submit**,
+whatever their role. The error usually does not mention agreements:
 
-    ✖ Failed to register bundle identifier com.comapeo.practice
+    ✖ Failed to register bundle identifier
     › Agreement Expired
       The following agreement has expired: Paid Apps.
 
-**So if a build fails at "register bundle identifier", check agreements before hunting for a
-config bug.** Registering a bundle ID looks like a Developer Portal job but checks App Store
-Connect underneath.
+**If a build fails at "register bundle identifier", check agreements first.** Registering a
+bundle ID looks like a Developer Portal job but checks App Store Connect underneath.
 
-All three live in **App Store Connect → Business → Agreements**
+All of them live in **App Store Connect → Business → Agreements**
 (https://appstoreconnect.apple.com/business):
 
 | Agreement              | Who can fix it          | Status (Aug 2026)  |
@@ -34,17 +32,18 @@ All three live in **App Store Connect → Business → Agreements**
 | Paid Apps              | Account Holder only     | Pending — leave it |
 | EU trader status (DSA) | Account Holder or Admin | Active, non-trader |
 
-Two of these need thought, not just a click:
-
 - **Paid Apps** — the nonprofit fee waiver requires **not** having this agreement, and CoMapeo
-  is free with no in-app purchases. Right now it sits as "Pending User Info." Leave it this way! We have the Free Apps Agreement active and don't need this completed and shouldn't as it will block our access to fee waivers.
-
+  is free with no in-app purchases. It sits at "Pending User Info". **Leave it that way.** The
+  Free App Agreement is active and is all a free app needs; completing Paid Apps would block
+  access to fee waivers (https://developer.apple.com/help/account/membership/fee-waivers/).
 - **EU trader status** — a real legal requirement, not an Apple formality. Apps without a
   declared trader status **are removed from the EU App Store**. Declaring as a trader means
-  publishing contact details on the product page. Must be sorted before CoMapeo ships in
-  Europe. Right now we have said we are not a "trader" and are not planning on distributing in the EU for now.
+  publishing contact details on the product page. We have declared non-trader and are not
+  planning EU distribution for now.
 
-Account holder is **Gregor**. Legal entity is **DTWO LTD**. His personal account is the one associated and it is not ideal to be in that state. Emily will need to switch to being the account holder and provide some documentation at some point.
+The account is under legal entity **DTWO LTD**, currently tied to a personal Apple ID rather
+than an organizational one. That should move to an organizational account holder at some
+point, which requires documentation.
 
 ### Roles
 
@@ -61,24 +60,11 @@ Account holder is **Gregor**. Legal entity is **DTWO LTD**. His personal account
     ✖ Failed to create Apple distribution certificate
     Error: Apple 403 detected - Access forbidden.
 
-Whoever does iOS releases needs **Admin**. Registering devices is the only Apple-side task a
-Developer can do.
+Whoever does iOS releases needs **Admin**. `eas credentials --platform ios` tests what your
+role can do without spending money on a build that fails.
 
-`eas credentials --platform ios` tests all of this without running a build — worth doing
-before spending money on one that fails.
-
-There is an **expired distribution certificate from September 2021** on the account, so
-somebody tried iOS before. Apple only allows 2–3 certificates, so revoke it before making new
-ones. No push keys or API keys exist yet.
-
-### Expo roles are separate from Apple roles
-
-Expo's dashboard often works where Apple's website refuses (with Developer role in Apple) — device registration and renaming
-both do, with only a Developer role on Expo.
-
-But Expo has its own permissions, and a Developer there **cannot create the `EXPO_TOKEN` that
-CI needs**. That is a second, unrelated role upgrade. Ask for a **robot** rather than a
-personal token — a robot is a service account that does not break when people leave.
+**Expo roles are separate from Apple roles.** Expo's dashboard often works where Apple's
+website refuses — device registration and renaming both do.
 
 ---
 
@@ -89,24 +75,21 @@ lines of log:
 
     package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.1.0
 
-When `xcodebuild` fails, do not read the log — search it:
+When `xcodebuild` fails, search the log rather than reading it:
 
     grep -nE "error:" .expo/xcodebuild.log | grep -v IDELogStore
 
-**Only local builds care.** EAS cloud machines already run a new Xcode.
-
-Unlike Android, where toolchain versions are pinned in the repo, Xcode is a machine-level
-install. Every developer building iOS locally has to keep it updated themselves.
+**Only local builds care** — EAS cloud machines already run a new Xcode. Unlike Android, where
+toolchain versions are pinned in the repo, Xcode is a machine-level install, so every
+developer building iOS locally has to keep it updated themselves.
 
 ---
 
 ## Permissions
 
-CoMapeo needs at least three: location, camera, microphone. On Android today, camera and
-location are asked at launch before onboarding; microphone is asked later, when the user goes
-to record, behind an explanation screen (`AudioAskPermissionBottomSheet`).
-
-I copied that shape into the practice app and it works on iOS.
+On Android today, camera and location are asked at launch before onboarding; microphone is
+asked later, when the user goes to record, behind an explanation screen
+(`AudioAskPermissionBottomSheet`). The same shape works on iOS, which is what is tested by this practice app.
 
 ### Declare them once, in app.json
 
@@ -126,14 +109,14 @@ One plugin config writes both platforms:
 ]
 ```
 
-**I tested this** — the iPhone prompts showed these exact sentences. Apple rejects vague or
-missing permission text, so write real ones.
+Tested — the prompts show these exact sentences. Apple rejects vague or missing permission
+text, so write real ones.
 
 ### Three iOS traps
 
 **1. iOS asks one at a time.** There is no equivalent of Android's
 `PermissionsAndroid.requestMultiple`. iOS queues dialogs, and asking for two at once can
-**lose the second one silently**. Await them in sequence:
+**lose the second one silently**, with no error. Await them in sequence:
 
 ```tsx
 useEffect(() => {
@@ -144,12 +127,9 @@ useEffect(() => {
 }, []);
 ```
 
-Porting the Android `requestMultiple` call to `Promise.all` would mean camera is never
-requested, with no error.
-
 **2. iOS asks only once, ever.** Android usually lets you re-ask after a denial. iOS does not
-— `request()` does nothing at all, no error, no dialog. The only route back is the Settings
-app. So every permission screen needs both states:
+— `request()` then does nothing at all, no error, no dialog. The only route back is the
+Settings app, so every permission screen needs both states:
 
 ```tsx
 {
@@ -160,13 +140,6 @@ app. So every permission screen needs both states:
   );
 }
 ```
-
-**I tested this** — denied camera, reopened the camera screen, no dialog appeared. Only the
-Settings button worked.
-
-This is also why the **pre-prompt screen matters more on iOS**. "Not Now" on our own screen
-costs nothing; denying the system dialog is permanent. Worth using for camera and location
-too, not just audio.
 
 **3. Re-check when the app comes back.** Granting in Settings backgrounds the app, so it
 returns still believing it was denied:
@@ -180,35 +153,29 @@ useEffect(() => {
 }, [check]);
 ```
 
-**I tested this** and it works. Note CoMapeo's `AudioAskPermissionBottomSheet.tsx` uses
-**two** listeners — `AppState` _and_ `useFocusEffect` — because the app passcode changes the
-timing. Read the comment there before simplifying it.
+CoMapeo's `AudioAskPermissionBottomSheet.tsx` uses **two** listeners — `AppState` _and_
+`useFocusEffect` — because the app passcode changes the timing. Read the comment there before
+simplifying it.
 
-### Permission hooks keep separate state per call
+### Permission state starts out wrong
 
-`useCameraPermissions()` holds its own state **each time it is called**. I called it in
-`App.tsx` and in the home screen; granting through one left the other showing "not asked"
-forever. They never sync.
-
-Call it once, high up, pass it down. Worth auditing in comapeo-mobile, where permissions are
-read in several places.
-
-These hooks also start as "undetermined" and only become accurate after a request — so any
-screen that _displays_ status needs a `getPermissionsAsync()` on mount.
+Permission hooks report "undetermined" until something requests or checks, so a screen that
+_displays_ status needs a `getPermissionsAsync()` on mount or it will show the wrong thing on
+launch.
 
 ---
 
 ## The "Always" location permission
 
-CoMapeo issue [**#2012**](https://github.com/digidem/comapeo-mobile/issues/2012) suggests removing `ACCESS_BACKGROUND_LOCATION` on Android: the foreground
-service already counts as foreground location, so the extra permission only makes Play Store
-approval harder.
+CoMapeo issue [**#2012**](https://github.com/digidem/comapeo-mobile/issues/2012) suggests
+removing `ACCESS_BACKGROUND_LOCATION` on Android: the foreground service already counts as
+foreground location, so the extra permission only makes Play Store approval harder.
 
 **The same reasoning probably applies on iOS**, though it needs device testing. iOS has no
-foreground services, but an app with `UIBackgroundModes: ["location"]` keeps receiving
-updates while backgrounded under plain **When In Use**, showing the blue status bar — the
-analogue of the FGS notification. "Always" is for apps tracking with no user involvement,
-which tracks is not.
+foreground services, but an app with `UIBackgroundModes: ["location"]` keeps receiving updates
+while backgrounded under plain **When In Use**, showing the blue status bar — the analogue of
+the FGS notification. "Always" is for apps tracking with no user involvement, which tracks is
+not.
 
 So iOS tracks likely needs `UIBackgroundModes` + When-In-Use, **not** "Always".
 
@@ -220,30 +187,34 @@ So iOS tracks likely needs `UIBackgroundModes` + When-In-Use, **not** "Always".
 text. **App Store reviewers read it.** In comapeo-mobile `ios/` is checked in, so it is a real
 file, but do not edit it by hand: `expo prebuild` overwrites it. Change `app.json`.
 
-Adding three plugins also added four keys I never asked for:
+Adding three permission plugins also added four keys nobody asked for:
 
 | Key                                            | From          | Why it matters                     |
 | ---------------------------------------------- | ------------- | ---------------------------------- |
 | `NSLocationAlwaysAndWhenInUseUsageDescription` | expo-location | Declares **background location**   |
 | `NSLocationAlwaysUsageDescription`             | expo-location | Same, older key                    |
+| `NSMotionUsageDescription`                     | expo-location | Motion sensor, never used          |
 | `UIBackgroundModes: ["audio"]`                 | expo-audio    | Declares background audio playback |
-| `NSMotionUsageDescription`                     | transitive    | Motion sensor, never used          |
+
+`expo-location` writes all four of its keys unconditionally (three location descriptions plus
+motion), whether you configure them or not — see `expo-location/plugin/build/withLocation.js`.
+**CoMapeo uses the same plugins, so it will get the same keys.**
 
 The location keys arrive with Expo's default text ("Allow $(PRODUCT_NAME) to access your
 location"), which justifies nothing — and given #2012 above, declares the opposite of what we
 want.
 
-**How bad:** not a runtime problem. **I tested this** — the location dialog offered only
-_Allow Once / Allow While Using App / Don't Allow_, with no "Always Allow", because iOS builds
-the prompt from what the app **requests**, not what the file declares. The risk is a reviewer
-reading the file and asking why background location is declared.
+**Not a runtime problem.** Tested: the location dialog offered only _Allow Once / Allow While
+Using App / Don't Allow_, with no "Always Allow", because iOS builds the prompt from what the
+app **requests**, not what the file declares. The risk is a reviewer reading the file and
+asking why background location is declared.
 
-**You cannot remove them from `app.json`.** `ios.infoPlist` can only add or overwrite. Setting
-a key to `null` writes an empty value — worse, since iOS **crashes** on a permission with
-empty text. Setting `UIBackgroundModes: []` gets overwritten straight back by the plugin.
+**They cannot be removed from `app.json`.** `ios.infoPlist` can only add or overwrite. Setting
+a key to `null` writes an empty value — worse, since iOS **crashes** on a permission with empty
+text. Setting `UIBackgroundModes: []` gets overwritten straight back by the plugin.
 
-**The fix is a config plugin** that deletes the keys during prebuild — same pattern as
-CoMapeo's `expo-config-plugins/removeMediaPlaybackPermission.js`. Not done here.
+**The fix is to make a config plugin** that deletes the keys during prebuild, same pattern as CoMapeo's
+`expo-config-plugins/removeMediaPlaybackPermission.js`. Not done here.
 
 ---
 
@@ -255,80 +226,92 @@ CoMapeo's `expo-config-plugins/removeMediaPlaybackPermission.js`. Not done here.
 | `eas build --local` | Free     | Xcode 26.4+, **and fastlane installed** |
 | `npx expo run:ios`  | Free     | Xcode 26.4+                             |
 
-The digidem EAS plan's included builds are used up, so cloud builds are pay-as-you-go. Batch
-config changes rather than rebuilding to test one tweak.
+The digidem EAS plan's included builds are (usually) used up, so FYI cloud builds are pay-as-you-go and plan builds accordingly.
 
 `npx expo run:ios` is best for everyday work — it builds, opens the simulator, and installs by
-itself, and then Metro hot-reload means no rebuilding. `eas build --local` only produces a
+itself, and Metro hot-reload then means no rebuilding. `eas build --local` only produces a
 file; you open the simulator yourself and run `eas build:run --platform ios --latest`. It also
 needs fastlane on PATH (`spawn fastlane ENOENT` otherwise), which comapeo-mobile does not
 currently have.
 
-### eas.json — the iOS-specific parts
+### eas.json
 
 **Build numbers must always increase.** iOS has `version` (what users see) and `buildNumber`.
-Apple rejects any upload reusing a build number, so the **second** upload fails while the
-first works — confusing. Fix:
+Apple rejects any upload reusing a build number, and the failure hits the **second** upload
+while the first succeeds — confusing if you are not expecting it.
+
+CoMapeo already sets `appVersionSource: "remote"` and `autoIncrement: true`, and **both are
+platform-agnostic, so iOS build numbers need no change.** Confirmed here:
+`✔ Incremented buildNumber from 1 to 2`.
+
+**The one change CoMapeo needs** is an `ios` block in `submit.production`, which currently only
+has `android`:
 
 ```json
-"cli": { "appVersionSource": "remote" },
-"build": {
-  "production": { "distribution": "store", "autoIncrement": true }
+"submit": {
+  "production": {
+    "android": { "track": "production", "releaseStatus": "completed" },
+    "ios": { "ascAppId": "<numeric App Store Connect app ID>" }
+  }
 }
 ```
 
-`remote` keeps the number on EAS servers, so nothing to commit and CI cannot clash.
+Without `ascAppId`, `eas submit` cannot work out which app record to upload to. By hand it logs
+into Apple and looks it up; **in CI it fails** (see GitHub Actions below).
+
+Also worth knowing:
 
 - **`distribution: "internal"` already means ad-hoc.** Nothing else to set. Ignore
   `ios.enterpriseProvisioning` — Apple Enterprise accounts only ($299/yr), which we do not
   have.
-- **`simulator: true` needs no signing at all** — no certificate, no Apple account. This is
-  how I kept working while access was blocked.
-- **`submit.production: {}`** can start empty; EAS prompts on first submit.
+- **`simulator: true` needs no signing at all** — no certificate, no Apple account. Useful for
+  working while account access is blocked.
 
 ---
 
 ## Simulator vs. real iPhone
 
-Most of this work needs no iPhone.
+Most of this work doesn't need an iPhone.
 
 **Works on the simulator:** building and running, all three permission dialogs (including the
-one-shot denial rule and the Settings path — I tested all of it there), simulated GPS via
-**Features → Location**, and everything about `app.json` and config plugins.
+one-shot denial rule and the Settings path), simulated GPS via **Features → Location**, and
+everything about `app.json` and config plugins.
 
-**Needs real hardware:** registering a device (a simulator has no UDID), ad-hoc installs,
+**What needs real hardware:** registering a device (a simulator has no UDID), ad-hoc installs,
 TestFlight, the actual camera and microphone (prompts work, capture does not), real GPS
 behaviour, and anything about battery or performance.
 
-**Resetting permissions** is the most useful simulator trick, since iOS only asks once:
+**Resetting permissions** is a very useful simulator trick, since iOS only asks once:
 
-    xcrun simctl privacy booted reset all com.comapeo.practice
+    xcrun simctl privacy booted reset all <bundle-id>
 
-Or **Device → Erase All Content and Settings** for a full wipe. No equivalent on a real
-iPhone short of deleting and reinstalling.
+Or **Device → Erase All Content and Settings** for a full wipe. No equivalent on a real iPhone
+short of deleting and reinstalling.
 
 ---
 
-## Ad-hoc / internal distribution
+## Distribution: ad-hoc vs TestFlight
 
-The closest thing iOS has to sending someone an APK — installs from a link, no App Store, no
-review. But it only installs on iPhones **registered before the build was made**.
+Both work. They need **separate builds** — ad-hoc uses an **Ad Hoc** provisioning profile,
+TestFlight needs an **App Store** one, and one cannot be promoted to the other. The same
+distribution certificate covers both (there is only one per account); EAS handles the profiles
+automatically.
 
-**I tested this end to end** and it works: build, open the link on the phone, app installs and
-runs. One surprise, below.
+**There is no sideloading equivalent on iOS.** Through the Github Action for building releases, CoMapeo attaches an APK to its GitHub Releases
+so users can install without the Play Store. An `.ipa` only installs if the device UDID is
+baked into its provisioning profile, or it comes through TestFlight or the App Store.
 
-### Registering devices
+### Ad-hoc
 
-Either the Expo dashboard (**Credentials → Apple Devices → Register Apple device**, which
-gives a QR code you can send to someone) or `eas device:create`. Both work with a plain
-Developer role.
+Installs from a link, no App Store, no review — but only on iPhones **registered before the
+build was made**.
 
-The tester opens the link or scans the QR **on the iPhone itself** and installs a small
-profile. The phone then says _"Your device is ready to run internal distribution builds"_.
-They never see the UDID.
+    eas build --platform ios --profile preview
 
-Worth telling wary testers: the profile only identifies the device for testing, and can be
-removed later in **Settings → General → VPN & Device Management**.
+Register devices from the Expo dashboard (**Credentials → Apple Devices → Register Apple
+device**, which gives a QR code you can send to someone) or `eas device:create`. The tester
+opens the link **on the iPhone itself** and installs a small profile; they never see the UDID.
+It can be removed later in **Settings → General → VPN & Device Management**.
 
 Manual fallback if the link fails: connect the iPhone to a Mac, open Finder, click the phone,
 then click the text under its name until the UDID appears.
@@ -336,225 +319,134 @@ then click the text under its name until the UDID appears.
 **Never paste real UDIDs into a public repo.** A UDID permanently identifies one physical
 phone and cannot be changed.
 
-### Managing devices
+Manage devices in the **Expo dashboard** — Apple's own devices page is Admin-only, but Expo's
+is not, and its three-dot menu gives **Edit name** and **Delete**. **Name each device as you
+register it**; `eas device:list` shows "Unknown" otherwise, and matching UDIDs to people later
+is unpleasant. (Apple's 100-device-per-year limit is unlikely to matter for a team this size.)
 
-Do it in the **Expo dashboard** — Apple's own devices page is Admin-only, but Expo's is not.
-The three-dot menu gives **Edit name** and **Delete**, both of which work with a Developer
-role.
+EAS checks the device list at build time and offers to regenerate the profile if a device was
+added since. **But once a build is finished its device list is fixed** — a phone registered
+afterwards cannot install it, and the only fix is another build. Installing on an unregistered
+phone _should_ fail.
 
-**Name each device as you register it.** `eas device:list` shows "Unknown" otherwise, and
-matching UDIDs to people later is unpleasant. (Apple's 100-device-per-year limit exists probably not a big concern for us.)
-
-### Then build
-
-    eas build --platform ios --profile preview
-
-First time, EAS offers to create the signing certificate and provisioning profile — **say yes
-and let EAS manage them.** Hand-managed certificates cause most iOS release pain.
-
-EAS checks the device list at build time. If a device was registered after the profile was
-made, it offers to regenerate the profile right there ("No, let me choose devices again"), so
-a newly registered phone is easy to include.
-
-**But once a build is finished, its device list is fixed.** A phone registered afterwards
-cannot install that build, and the only fix is another build (~$1). So register everyone
-before the build you intend to hand out. Installing on an unregistered phone _should_ fail —
-that is the mechanism working.
-
-### Testers must turn on Developer Mode (iOS 16+)
-
-**This is the awkward part of ad-hoc distribution.** The app installs fine, but on first
+**The catch: testers must turn on Developer Mode (iOS 16+).** The app installs, but on first
 launch:
 
-> "comapeo-ios-practice" [or whatever the app's name is] requires Developer Mode to run. Until Developer Mode has been
-> enabled this app will not be available for use.
+> "…" requires Developer Mode to run. Until Developer Mode has been enabled this app will not
+> be available for use.
 
-To fix it the tester must:
+They must go to **Settings → Privacy & Security → Developer Mode**, turn it on accepting
+several serious-sounding warnings, and **restart the phone**.
 
-1. Go to **Settings → Privacy & Security → Developer Mode** (near the bottom, under Security)
-2. Turn it on, accepting several serious-sounding security warnings
-3. **Restart the phone**
+### TestFlight
 
-**TestFlight is expected to avoid all of this** (store-signed, installed through Apple's own
-app), which would be an argument for using TestFlight rather than ad-hoc for non-technical testers — even though TestFlight adds a review step for external testers. I could not confirm it: by the time I installed via TestFlight my phone already had Developer Mode on, so nothing would have prompted either way. It would be good to ask a tester whose phone has never had it enabled to see if Developer Mode is required for TestFlight apps.
-
----
-
-## TestFlight
-
-**I did this end to end.** It is the path CoMapeo releases will actually use, right?
-
-See above about Developer mode.
-
-### Ad-hoc and TestFlight need separate builds
-
-An ad-hoc build is signed with an **Ad Hoc** provisioning profile; TestFlight needs an **App
-Store** one. You cannot promote one to the other. You have to build twice, once per profile.
-
-The same distribution certificate can be used for both, though (there is only one per account), but a separate
-provisioning profile each. EAS handles this automatically.
-
-### The whole flow is two commands
+The path CoMapeo releases will use. Two commands:
 
     eas build --platform ios --profile production
     eas submit --platform ios --latest
 
-Then Apple processes the build for 5–30 minutes before it shows as _Ready to Test_.
+Apple then processes the build for 5–30 minutes before it shows as _Ready to Test_. CoMapeo
+already has an app record in App Store Connect.
 
-CoMapeo already has an app record in App Store Connect.
+**TestFlight will probably avoid the Developer Mode problem** (store-signed, installed through
+Apple's own app), which would make it the better route for non-technical testers — though
+external testers need a Beta App Review each time, while internal testers (up to 100) need no
+review at all. But this is unconfirmed: see "Not tested".
 
-### eas.json already handles build numbers
+**The API key.** `eas submit` offers to create an App Store Connect API key. Apple defaults the
+role to **ADMIN**; BUT, **APP_MANAGER** is enough and is the safer choice, since the key ends up in
+CI secrets — an App Manager key can upload builds, an Admin key could restructure the whole
+account.
 
-CoMapeo's `cli` block already sets `appVersionSource: "remote"`, and `build.production`
-already sets `autoIncrement: true`. **Both are platform-agnostic, so iOS build numbers work
-with no change.**
-
-This matters more on iOS than Android. Apple **rejects** any upload that reuses a build
-number, and the failure hits the _second_ upload while the first one succeeds — confusing if
-you are not expecting it. I confirmed it worked here with the practice app: `✔ Incremented buildNumber from 1 to 2`.
-
-**The one real change needed in CoMapeo** is `submit.production`, which currently only has an `android`
-block:
-
-```json
-"submit": {
-  "production": {
-    "android": { "track": "production", "releaseStatus": "completed" },
-    "ios": { "ascAppId": "<CoMapeo's App Store Connect app ID>" }
-  }
-}
-```
-
-`ascAppId` is the numeric Apple ID on the app record's General Information page. Without it,
-`eas submit` logs into Apple to look it up on every run — fine by hand, but an unnecessary
-dependency in CI.
-
-### The API key: pick APP_MANAGER, not the default
-
-`eas submit` offers to create an **App Store Connect API key**. Apple defaults the role to
-**ADMIN**. I think it is ok to choose **APP_MANAGER** instead. The key only needs to upload builds, and it ends
-up living in CI secrets. An App Manager key can upload builds; an Admin key could restructure
-the whole Apple account.
-
-**The key is stored on EAS servers, not downloaded.** That is fine for `eas submit`, which
-then works from anywhere. But it means **there is no local `.p8`** to paste into GitHub
-secrets. If a workflow needs the raw file, create a second key at
+The key is **stored on EAS servers, not downloaded**, which is fine for `eas submit` from
+anywhere but means **there is no local `.p8`** to paste into GitHub secrets. If a workflow ever
+needs the raw file, create a second key at
 https://appstoreconnect.apple.com/access/integrations/api (Admin only) and keep a copy in a
-password manager; Apple only lets you download it once.
+password manager — Apple only lets you download it once.
 
-### Submitting adds the whole team as testers, automatically
-
-EAS created a TestFlight group called "Team (Expo)" and **added everyone with App Store
-Connect access as internal testers** — for us that was Cindy, Erik, and Gregor (at two
-addresses). Everyone got an invitation email without being asked.
-
-For CoMapeo: tell people before the first submission, and decide deliberately who belongs in
-the group rather than letting it default to everyone with account access.
-
-Internal testers (up to 100) need **no Apple review**, so builds reach them quickly. External
-testers require a Beta App Review each time.
-
-### Two things to check before CoMapeo ships
-
-- **The seller name.** The invitation email came from **"Digital Democracy"**, not DTWO LTD —
-  the App Store Connect display name is not the legal entity name. That display name is what
-  testers see, and what would appear as the seller on a public listing.
-
-  **It should say Awana Digital, and only Apple can change it.** Apple lets you set the
-  developer name **only when the first app is added to the account**. It cannot be edited
-  afterwards in the UI, so ours was set years ago.
-
-  To change it, the **Account Holder** files a request at https://developer.apple.com/contact/
-  → Membership and Account. Apple will want documentation that Awana Digital is a legitimate
-  name for DTWO LTD — either a registered trade name / DBA, or a completed legal rename.
-
-  **Do this before CoMapeo ships publicly.** Nothing is public yet, so it is cheap to fix now;
-  correcting a seller name after users have seen it is much more awkward.
-
-- **Nothing is public until someone submits for review.** Uploading to TestFlight and adding
-  internal testers are both pre-review and invisible outside the team. An app only moves
-  toward the store when someone deliberately submits it from the App Store tab. Worth knowing
-  so nobody is nervous about uploading builds.
+**Submitting adds the whole team as testers automatically.** EAS creates a group called "Team
+(Expo)" and adds everyone with App Store Connect access as internal testers, who all get
+invitation emails without being asked. Tell people before the first submission, and decide
+deliberately who belongs in the group.
 
 ---
 
 ## GitHub Actions
 
-`.github/workflows/build-ios.yml` in this repo follows CoMapeo's existing Android workflow
-shape — `expo/expo-github-action@v8`, then `eas build --no-wait`.
+`.github/workflows/build-ios.yml` in this repo mirrors comapeo-mobile's `build-release.yml`:
+`expo/expo-github-action@v8`, a build job that polls `eas build:view` for status, and a
+separate submit job using `--id` and `--non-interactive`.
 
-Two deliberate differences:
-
-- **Manual trigger only** (`workflow_dispatch`), because each build costs money. Do not build
-  on every push without checking the quota.
-- **No PR comment.** CoMapeo posts links via a GitHub App token (`RELEASE_BOT_APP_ID`), which
-  this repo does not have. The link goes to the workflow summary instead.
-
-**The build half needs no Apple credentials** — only `EXPO_TOKEN`. Only _submitting_ needs an
-App Store Connect API key.
-
-**For comapeo-mobile, no new token is needed.** Expo tokens authenticate to Expo, not to a
-platform, so the existing `EXPO_TOKEN` secret works for iOS too.
-
-### What running it actually taught us
+**No new Expo token is needed for comapeo-mobile.** Expo tokens authenticate to Expo, not to a
+platform, so the existing `EXPO_TOKEN` secret covers iOS. The build half needs **no Apple
+credentials at all** — only submitting touches Apple.
 
 **1. `eas submit --non-interactive` fails without `ascAppId`:**
 
     Set ascAppId in the submit profile (eas.json) or re-run this command in interactive mode.
 
-This is **not** a credentials problem — the API key stored on EAS servers was never the issue.
-EAS simply cannot work out _which app record_ to upload to. By hand it logs into Apple and
-looks it up; in CI it cannot, so the ID has to be in config:
+EAS simply cannot work out which app record to upload to. This is
+the `eas.json` change described above, and it is easy to miss because Android needs no
+equivalent.
+
+**2. Re-running a submit is free.** `eas submit --id <build-id>` reuses an existing build, so
+fixing a submit problem costs nothing. Re-running the _job_ in GitHub would re-run the build
+step and cost again, so it is cheaper to run the submit locally against the same build ID.
+
+---
+
+## Settings comapeo-mobile still needs
+
+comapeo-mobile's `ios` block in `app.json` currently contains only `bundleIdentifier`. Two
+things should be added to it:
 
 ```json
-"submit": {
-  "production": {
-    "ios": { "ascAppId": "<numeric App Store Connect app ID>" }
+"ios": {
+  "bundleIdentifier": "com.comapeo",
+  "supportsTablet": false,
+  "infoPlist": {
+    "ITSAppUsesNonExemptEncryption": false
   }
 }
 ```
 
-**So this is a required change for comapeo-mobile**, whose `submit.production` currently only
-has an `android` block. Android does not need an equivalent, which is why the gap is easy to
-miss until CI fails.
+- **`ITSAppUsesNonExemptEncryption: false`** — without it every upload stalls behind a manual
+  encryption questionnaire in App Store Connect.
+- **`supportsTablet: false`** — not cosmetic. With `true`, **Apple reviews the app on an iPad**
+  and iPad layout problems become rejectable.
+
+Two things already handled, listed so nobody re-does them:
+
+- **App name.** It is user-visible in permission dialogs, so it must be a display name rather
+  than a slug. `app.config.js` already builds this from `APP_NAME`.
+- **Bundle ID.** Already set, and per-variant via `APP_ID` in `app.config.js`. Note bundle IDs
+  are **permanent** — never renamed or reused once registered with Apple.
+
+- **And don't forget "ascAppId"**: "<numeric App Store Connect app ID>"
 
 ---
 
-## Settings to copy into comapeo-mobile
+## Before CoMapeo ships publicly
 
-- **`ITSAppUsesNonExemptEncryption: false`** — without it every upload stalls behind a manual
-  encryption questionnaire.
-- **`supportsTablet: false`** — not cosmetic. With `true`, **Apple reviews the app on an
-  iPad** and iPad layout problems become rejectable.
-- **`name` is user-visible** in permission dialogs (_"comapeo-ios-practice" Would Like to
-  Access the Camera_), so it must be a display name, not a slug. CoMapeo already handles this
-  via `APP_NAME` in `app.config.js`.
-- **Bundle IDs are permanent** — never renamed or reused once registered.
+**The seller name is wrong and only Apple can change it.** TestFlight invitations come from
+**"Digital Democracy"** — the App Store Connect display name, which is not the legal entity
+name and is what would appear as the seller on a public listing. It should say Awana Digital, right?
+
+Apple lets you set the developer name **only when the first app is added to the account**, and
+it cannot be edited afterwards in the UI. Changing it means the **Account Holder** filing a
+request at https://developer.apple.com/contact/ → Membership and Account, with documentation
+that Awana Digital is a legitimate name for the entity (registered trade name / DBA, or a
+completed legal rename).
+
+It would be good to do this before anything is public.
+
+**Nothing is public until someone submits for review.** Uploading to TestFlight and adding
+internal testers are both pre-review and invisible outside the team. An app only moves toward
+the store when someone deliberately submits it from the App Store tab.
 
 ---
 
 ## Not tested
 
-- **Whether TestFlight skips the Developer Mode requirement.** Expected, but unconfirmed — my
-  phone already had it enabled from the ad-hoc test. Ask a tester whose phone has never had it
-  on.
-
-- **Sideloading equivalent.** There is none. CoMapeo attaches an APK to its GitHub Releases so
-  users can install without the Play Store; **iOS has no equivalent.** An `.ipa` will only
-  install if the device UDID is baked into its provisioning profile, or it comes via
-  TestFlight or the App Store. Worth knowing when planning distribution for users with poor
-  store access.
-
----
-
-## Practice app setup
-
-Expo SDK 56.0.12 · React 19.2.3 · React Native 0.85.3 (matching
-`refactor/core-react-native-module`) · Node 24.13.0 · eas-cli 21.4.0 ·
-`@digidem/comapeo-ios-practice` · bundle ID `com.comapeo.practice`
-
-Two things that wasted time:
-
-- Versions are pinned exact. `expo install` adds `~` — strip it after.
-- Global npm packages are installed **per Node version**. Switching Node with nvm makes `eas`
-  seem to vanish; it is still there under the other version.
+- **Whether TestFlight skips the Developer Mode requirement.** Expected, but the phone used had
+  it enabled already from ad-hoc testing. It would be good to ask a tester whose phone has never had it on.
