@@ -28,22 +28,23 @@ Connect underneath.
 All three live in **App Store Connect → Business → Agreements**
 (https://appstoreconnect.apple.com/business):
 
-| Agreement                 | Who can fix it          |
-| ------------------------- | ----------------------- |
-| Program License Agreement | Account Holder only     |
-| Paid Apps                 | Account Holder only     |
-| EU trader status (DSA)    | Account Holder or Admin |
+| Agreement              | Who can fix it          | Status (Aug 2026)  |
+| ---------------------- | ----------------------- | ------------------ |
+| Free App Agreement     | Account Holder only     | Active             |
+| Paid Apps              | Account Holder only     | Pending — leave it |
+| EU trader status (DSA) | Account Holder or Admin | Active, non-trader |
 
 Two of these need thought, not just a click:
 
 - **Paid Apps** — the nonprofit fee waiver requires **not** having this agreement, and CoMapeo
-  is free with no in-app purchases. Do not renew it automatically. Ask first.
+  is free with no in-app purchases. Right now it sits as "Pending User Info." Leave it this way! We have the Free Apps Agreement active and don't need this completed and shouldn't as it will block our access to fee waivers.
+
 - **EU trader status** — a real legal requirement, not an Apple formality. Apps without a
   declared trader status **are removed from the EU App Store**. Declaring as a trader means
   publishing contact details on the product page. Must be sorted before CoMapeo ships in
-  Europe.
+  Europe. Right now we have said we are not a "trader" and are not planning on distributing in the EU for now.
 
-Account holder is **Gregor**. Legal entity is **DTWO LTD**.
+Account holder is **Gregor**. Legal entity is **DTWO LTD**. His personal account is the one associated and it is not ideal to be in that state. Emily will need to switch to being the account holder and provide some documentation at some point.
 
 ### Roles
 
@@ -313,6 +314,9 @@ iPhone short of deleting and reinstalling.
 The closest thing iOS has to sending someone an APK — installs from a link, no App Store, no
 review. But it only installs on iPhones **registered before the build was made**.
 
+**I tested this end to end** and it works: build, open the link on the phone, app installs and
+runs. One surprise, below.
+
 ### Registering devices
 
 Either the Expo dashboard (**Credentials → Apple Devices → Register Apple device**, which
@@ -348,10 +352,30 @@ matching UDIDs to people later is unpleasant. (Apple's 100-device-per-year limit
 First time, EAS offers to create the signing certificate and provisioning profile — **say yes
 and let EAS manage them.** Hand-managed certificates cause most iOS release pain.
 
-**Register every device before building.** The allowed-device list is baked into the build;
-a phone registered afterwards cannot install it, and there is no way to add one without
-rebuilding (~$1). Installing on an unregistered phone _should_ fail — that is the mechanism
-working.
+EAS checks the device list at build time. If a device was registered after the profile was
+made, it offers to regenerate the profile right there ("No, let me choose devices again"), so
+a newly registered phone is easy to include.
+
+**But once a build is finished, its device list is fixed.** A phone registered afterwards
+cannot install that build, and the only fix is another build (~$1). So register everyone
+before the build you intend to hand out. Installing on an unregistered phone _should_ fail —
+that is the mechanism working.
+
+### Testers must turn on Developer Mode (iOS 16+)
+
+**This is the awkward part of ad-hoc distribution.** The app installs fine, but on first
+launch:
+
+> "comapeo-ios-practice" [or whatever the app's name is] requires Developer Mode to run. Until Developer Mode has been
+> enabled this app will not be available for use.
+
+To fix it the tester must:
+
+1. Go to **Settings → Privacy & Security → Developer Mode** (near the bottom, under Security)
+2. Turn it on, accepting several serious-sounding security warnings
+3. **Restart the phone**
+
+**TestFlight does not require any of this**, which is an argument for using TestFlight rather than ad-hoc for non-technical testers, even though TestFlight adds a review step for external testers.
 
 ---
 
