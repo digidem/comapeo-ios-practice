@@ -244,20 +244,9 @@ CoMapeo already sets `appVersionSource: "remote"` and `autoIncrement: true`, and
 platform-agnostic, so iOS build numbers need no change.** Confirmed here:
 `✔ Incremented buildNumber from 1 to 2`.
 
-**The one change CoMapeo needs** is an `ios` block in `submit.production`, which currently only
-has `android`:
-
-```json
-"submit": {
-  "production": {
-    "android": { "track": "production", "releaseStatus": "completed" },
-    "ios": { "ascAppId": "<numeric App Store Connect app ID>" }
-  }
-}
-```
-
-Without `ascAppId`, `eas submit` cannot work out which app record to upload to. By hand it logs
-into Apple and looks it up; **in CI it fails** (see GitHub Actions below).
+`submit.production` needs an `ios` block with `ascAppId` — see "What comapeo-mobile needs"
+below. Without it, `eas submit` cannot work out which app record to upload to: by hand it logs
+into Apple and looks it up, but **in CI it fails**.
 
 Also worth knowing:
 
@@ -395,10 +384,9 @@ step and cost again, so it is cheaper to run the submit locally against the same
 
 ---
 
-## Settings comapeo-mobile still needs
+## What comapeo-mobile needs
 
-comapeo-mobile's `ios` block in `app.json` currently contains only `bundleIdentifier`. Two
-things should be added to it:
+**`app.json`** — the `ios` block currently has only `bundleIdentifier`:
 
 ```json
 "ios": {
@@ -415,14 +403,28 @@ things should be added to it:
 - **`supportsTablet: false`** — not cosmetic. With `true`, **Apple reviews the app on an iPad**
   and iPad layout problems become rejectable.
 
-Two things already handled, listed so nobody re-does them:
+**`eas.json`** — `submit.production` currently has only `android`:
 
-- **App name.** It is user-visible in permission dialogs, so it must be a display name rather
-  than a slug. `app.config.js` already builds this from `APP_NAME`.
-- **Bundle ID.** Already set, and per-variant via `APP_ID` in `app.config.js`. Note bundle IDs
-  are **permanent** — never renamed or reused once registered with Apple.
+```json
+"submit": {
+  "production": {
+    "android": { "track": "production", "releaseStatus": "completed" },
+    "ios": { "ascAppId": "<numeric App Store Connect app ID>" }
+  }
+}
+```
 
-- **And don't forget "ascAppId"**: "<numeric App Store Connect app ID>"
+Get the ID from App Store Connect → the app → **App Information** → Apple ID. It is not a
+secret. Without it, CI submissions fail.
+
+**A config plugin** to strip the Info.plist keys `expo-location` and `expo-audio` inject —
+same pattern as `expo-config-plugins/removeMediaPlaybackPermission.js`.
+
+Already handled, so nobody re-does them: the **app name** (built from `APP_NAME` in
+`app.config.js`, and user-visible in permission dialogs so it must not be a slug), the
+**bundle ID** (per-variant via `APP_ID`; note these are **permanent** once registered with
+Apple), and **build numbers** (`appVersionSource: "remote"` plus `autoIncrement` already work
+for iOS unchanged).
 
 ---
 
