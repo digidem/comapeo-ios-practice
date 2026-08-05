@@ -496,6 +496,28 @@ App Store Connect API key.
 **For comapeo-mobile, no new token is needed.** Expo tokens authenticate to Expo, not to a
 platform, so the existing `EXPO_TOKEN` secret works for iOS too.
 
+### What running it actually taught us
+
+**1. `eas submit --non-interactive` fails without `ascAppId`:**
+
+    Set ascAppId in the submit profile (eas.json) or re-run this command in interactive mode.
+
+This is **not** a credentials problem — the API key stored on EAS servers was never the issue.
+EAS simply cannot work out _which app record_ to upload to. By hand it logs into Apple and
+looks it up; in CI it cannot, so the ID has to be in config:
+
+```json
+"submit": {
+  "production": {
+    "ios": { "ascAppId": "<numeric App Store Connect app ID>" }
+  }
+}
+```
+
+**So this is a required change for comapeo-mobile**, whose `submit.production` currently only
+has an `android` block. Android does not need an equivalent, which is why the gap is easy to
+miss until CI fails.
+
 ---
 
 ## Settings to copy into comapeo-mobile
@@ -513,13 +535,15 @@ platform, so the existing `EXPO_TOKEN` secret works for iOS too.
 
 ## Not tested
 
-All blocked by access, not by anything technical:
+- **Whether TestFlight skips the Developer Mode requirement.** Expected, but unconfirmed — my
+  phone already had it enabled from the ad-hoc test. Ask a tester whose phone has never had it
+  on.
 
-- **Ad-hoc end to end.** Devices register fine, but the build needs a signing certificate,
-  which needs Admin.
-- **TestFlight** — app record, upload, inviting testers.
-- **The GitHub Actions workflow.** Written and valid YAML, but never run: this repo has no
-  `EXPO_TOKEN` and a Developer role on Expo cannot create one. It is a starting point...
+- **Sideloading equivalent.** There is none. CoMapeo attaches an APK to its GitHub Releases so
+  users can install without the Play Store; **iOS has no equivalent.** An `.ipa` will only
+  install if the device UDID is baked into its provisioning profile, or it comes via
+  TestFlight or the App Store. Worth knowing when planning distribution for users with poor
+  store access.
 
 ---
 
